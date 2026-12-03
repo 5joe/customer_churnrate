@@ -1,7 +1,8 @@
 ----- Executive and revenue analysis ------
 ----- this focuses on the revenue aspect ----
+DROP VIEW IF EXISTS vw_account_month_revenue;
 
-CREATE OR REPLACE VIEW vw_account_month_revenue AS
+CREATE VIEW vw_account_month_revenue AS
 WITH ranked_plans AS (
 	SELECT 
 		dp."plan" AS plans,
@@ -58,6 +59,7 @@ LEFT JOIN ranked_plans rp
 	AND (rp.next_effective_from IS NULL OR f.month_start < rp.next_effective_from);
 
 
+
 -- =============================================================================
 -- View:        vw_exec_monthly_kpis
 -- Grain:       One row per calendar month (month_start)
@@ -67,7 +69,9 @@ LEFT JOIN ranked_plans rp
 -- Sign Rule:   contraction_mrr_usd and churned_mrr_usd are stored as positive values
 --              and subtracted in net_new_mrr_usd.
 -- =============================================================================
-CREATE OR REPLACE VIEW vw_exec_monthly_kpis AS
+DROP VIEW IF EXISTS vw_exec_monthly_kpis;
+
+CREATE VIEW vw_exec_monthly_kpis AS
 WITH monthly_base AS (
     SELECT
         month_start,
@@ -123,71 +127,112 @@ ORDER BY month_start;
 
 
 
------------ Churn, retention and risk analysis -----------------------
+-- =============================================================================
+-- View:        vw_churn_cancellations
+-- Grain:       One row per cancellation request (cancellation_id)
+-- Source:      fact_cancellations + dim_customers
+-- Purpose:     Event-level cancellation, save-offer, and customer cohort view
+--              powering Churn & Save-Playbook analysis in Power BI.
+-- =============================================================================
 
-CREATE OR REPLACE VIEW vw_churn_cancellations AS
+DROP VIEW IF EXISTS vw_churn_cancellations;
+
+CREATE VIEW vw_churn_cancellations AS
 SELECT 
-	fc.cancellation_id,
-	fc.customer_id,
-	fc.request_date,
-	fc.churn_type,
-	fc.reason_primary,
-	fc.reason_secondary,
-	fc.competitor_named,
-	fc.request_channel,
-	fc.outcome,
-	fc.save_offer,
-	fc.discount_pct,
-	fc.mrr_at_risk_usd,
-	fc.exit_survey_completed,
-	fc.exit_survey_score,
-	dc.segment,
-	dc.industry,
-	dc.region,
-	dc.country,
-	dc.employee_count,
-	dc.acquisition_channel,
-	dc.signup_discount_pct,
-	dc.initial_plan,
-	dc.initial_contract_type,
-	dc.initial_billing_cycle,
-	dc.payment_method,
-	dc.onboarding_completed,
-	dc.days_to_first_value,
-	dc.integrations_connected_90d,
-	dc.signup_date,
-	dc.churn_count,
-	dc.reactivation_count,
-	dc.lifetime_revenue_usd
+    fc.cancellation_id,
+    fc.customer_id,
+    fc.request_date,
+    DATE_TRUNC('month', fc.request_date)::date AS request_month,
+    (fc.request_date - dc.signup_date) AS tenure_at_request_days,
+    fc.churn_type,
+    fc.reason_primary,
+    fc.reason_secondary,
+    fc.competitor_named,
+    fc.request_channel,
+    fc.outcome,
+    fc.save_offer,
+    fc.discount_pct,
+    fc.mrr_at_risk_usd,
+    CASE WHEN fc.outcome = 'Saved' THEN fc.mrr_at_risk_usd ELSE 0 END AS saved_mrr_usd,
+    CASE WHEN fc.outcome <> 'Saved' THEN fc.mrr_at_risk_usd ELSE 0 END AS net_lost_mrr_usd,
+    fc.exit_survey_completed,
+    fc.exit_survey_score,
+    dc.segment,
+    dc.industry,
+    dc.region,
+    dc.country,
+    dc.employee_count,
+    dc.acquisition_channel,
+    dc.signup_discount_pct,
+    dc.initial_plan,
+    dc.initial_contract_type,
+    dc.initial_billing_cycle,
+    dc.payment_method,
+    dc.onboarding_completed,
+    dc.days_to_first_value,
+    dc.integrations_connected_90d,
+    dc.signup_date,
+    dc.churn_count,
+    dc.reactivation_count,
+    dc.lifetime_revenue_usd
 FROM fact_cancellations fc
 LEFT JOIN dim_customers dc
- 	ON fc.customer_id = dc.customer_id;
+    ON fc.customer_id = dc.customer_id;
 
 
+-- =============================================================================
+-- View:        vw_retention_pricing_monthly
+-- Grain:       month_start + plan + price_version + contract_type + billing_cycle
+-- Source:      vw_account_month_revenue
+-- Purpose:     Additive base totals for Power BI Retention, Expansion & Pricing
+--              visuals. Ratios (NRR %, GRR %, Logo Churn %, ARPA, Discount %) are
+--              computed dynamically via DAX measures in Power BI.
+-- =============================================================================
 
+DROP VIEW IF EXISTS vw_retention_pricing_monthly;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+CREATE  VIEW vw_retention_pricing_monthly AS
+SELECT
+    month_start,
+    plan,
+    price_version,
+    contract_type,
+    billing_cycle,
+    -- Account counts
+    COUNT(DISTINCT CASE WHEN opening_mrr > 0 THEN customer_id END) AS opening_accounts,
+    COUNT(DISTINCT CASE WHEN closing_mrr > 0 THEN customer_id END) AS closing_accounts,
+    COUNT(DISTINCT CASE WHEN churned_mrr > 0 THEN customer_id END) AS churned_accounts,
+    -- Additive dollar totals
+    SUM(opening_mrr) AS opening_mrr_usd,
+    SUM(new_mrr) AS new_mrr_usd,
+    SUM(reactivation_mrr) AS reactivation_mrr_usd,
+    SUM(expansion_mrr) AS expansion_mrr_usd,
+    SUM(price_change_mrr) AS price_change_mrr_usd,
+    SUM(contraction_mrr) AS contraction_mrr_usd,
+    SUM(churned_mrr) AS churned_mrr_usd,
+    SUM(closing_mrr) AS closing_mrr_usd,
+    -- Additive seat & list-pricing totals
+    SUM(CASE WHEN closing_mrr > 0 THEN seats ELSE 0 END) AS total_active_seats,
+    SUM(
+        CASE
+            WHEN closing_mrr > 0
+            THEN base_fee_usd + GREATEST(seats - included_seats, 0) * per_extra_seat_usd
+            ELSE 0
+        END
+    ) AS standard_list_mrr_usd,
+    SUM(
+        CASE
+            WHEN closing_mrr > 0
+            THEN (base_fee_usd + GREATEST(seats - included_seats, 0) * per_extra_seat_usd) - closing_mrr
+            ELSE 0
+        END
+    ) AS discount_leakage_usd,
+    SUM(CASE WHEN closing_mrr > 0 THEN discount_pct * closing_mrr ELSE 0 END) AS weighted_discount_numerator
+FROM vw_account_month_revenue
+GROUP BY
+    month_start,
+    plan,
+    price_version,
+    contract_type,
+    billing_cycle;
 
