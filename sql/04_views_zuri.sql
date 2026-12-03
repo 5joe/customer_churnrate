@@ -1,6 +1,6 @@
 ----- Executive and revenue analysis ------
 ----- this focuses on the revenue aspect ----
-DROP VIEW IF EXISTS vw_account_month_revenue;
+DROP VIEW IF EXISTS vw_account_month_revenue CASCADE;
 
 CREATE VIEW vw_account_month_revenue AS
 WITH ranked_plans AS (
@@ -59,6 +59,17 @@ LEFT JOIN ranked_plans rp
 	AND (rp.next_effective_from IS NULL OR f.month_start < rp.next_effective_from);
 
 
+SELECT * FROM fact_account_month
+WHERE contraction_mrr > 0;
+
+SELECT * FROM fact_account_month
+WHERE contraction_mrr < 0;
+
+SELECT * FROM fact_account_month
+WHERE churned_mrr < 0;
+
+SELECT * FROM fact_account_month
+WHERE price_change_mrr < 0;
 
 -- =============================================================================
 -- View:        vw_exec_monthly_kpis
@@ -68,8 +79,10 @@ LEFT JOIN ranked_plans rp
 --              MRR bridge movements, MoM growth rates, ARR run rate, and Quick Ratio.
 -- Sign Rule:   contraction_mrr_usd and churned_mrr_usd are stored as positive values
 --              and subtracted in net_new_mrr_usd.
+-- Important:   values in the contraction_mrr are recorded not just as positive but 
+--				also negative.
 -- =============================================================================
-DROP VIEW IF EXISTS vw_exec_monthly_kpis;
+DROP VIEW IF EXISTS vw_exec_monthly_kpis CASCADE;
 
 CREATE VIEW vw_exec_monthly_kpis AS
 WITH monthly_base AS (
@@ -84,8 +97,8 @@ WITH monthly_base AS (
         SUM(contraction_mrr) AS contraction_mrr_usd,
         SUM(churned_mrr) AS churned_mrr_usd,
         SUM(new_mrr + reactivation_mrr + expansion_mrr + GREATEST(price_change_mrr, 0)) AS gross_added_mrr_usd,
-        SUM(contraction_mrr + churned_mrr + ABS(LEAST(price_change_mrr, 0))) AS gross_lost_mrr_usd,
-        SUM(new_mrr + reactivation_mrr + expansion_mrr + price_change_mrr - contraction_mrr - churned_mrr) AS net_new_mrr_usd
+        SUM(ABS(COALESCE(contraction_mrr, 0)) + churned_mrr + ABS(LEAST(price_change_mrr, 0))) AS gross_lost_mrr_usd,
+        SUM(new_mrr + reactivation_mrr + expansion_mrr + price_change_mrr + contraction_mrr - churned_mrr) AS net_new_mrr_usd
     FROM vw_account_month_revenue 
     GROUP BY month_start
 ),
@@ -135,7 +148,7 @@ ORDER BY month_start;
 --              powering Churn & Save-Playbook analysis in Power BI.
 -- =============================================================================
 
-DROP VIEW IF EXISTS vw_churn_cancellations;
+DROP VIEW IF EXISTS vw_churn_cancellations CASCADE;
 
 CREATE VIEW vw_churn_cancellations AS
 SELECT 
@@ -180,6 +193,8 @@ LEFT JOIN dim_customers dc
     ON fc.customer_id = dc.customer_id;
 
 
+
+
 -- =============================================================================
 -- View:        vw_retention_pricing_monthly
 -- Grain:       month_start + plan + price_version + contract_type + billing_cycle
@@ -189,7 +204,7 @@ LEFT JOIN dim_customers dc
 --              computed dynamically via DAX measures in Power BI.
 -- =============================================================================
 
-DROP VIEW IF EXISTS vw_retention_pricing_monthly;
+DROP VIEW IF EXISTS vw_retention_pricing_monthly CASCADE;
 
 CREATE  VIEW vw_retention_pricing_monthly AS
 SELECT
@@ -235,4 +250,15 @@ GROUP BY
     price_version,
     contract_type,
     billing_cycle;
+
+
+
+
+
+
+
+
+
+
+
 
