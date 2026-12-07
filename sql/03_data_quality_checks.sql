@@ -185,3 +185,63 @@ ORDER BY CASE WHEN expected IS NOT NULL AND observed <> expected THEN 0 ELSE 1 E
          category;
 
 SELECT * FROM dq_summary;
+
+
+--- Checking the sql view for accuracy ---
+SELECT month_start, contraction_mrr_usd, expansion_mrr_usd, net_new_mrr_usd,
+       closing_mrr_usd - opening_mrr_usd AS actual_change
+FROM vw_exec_monthly_kpis
+WHERE month_start = '2026-10-01';
+
+
+SELECT month_start,
+       opening_mrr_usd + net_new_mrr_usd - closing_mrr_usd AS bridge_gap
+FROM vw_exec_monthly_kpis
+WHERE ABS(opening_mrr_usd + net_new_mrr_usd - closing_mrr_usd) > 0.01
+ORDER BY month_start;
+
+
+SELECT month_start, customer_id, contraction_mrr
+FROM vw_account_month_revenue
+WHERE contraction_mrr > 0
+ORDER BY month_start;
+
+SELECT month_start, closing_mrr_usd, mom_mrr_growth_pct
+FROM vw_exec_monthly_kpis
+ORDER BY month_start
+LIMIT 8;
+
+
+
+--- Checking the sql view for accuracy ---
+SELECT month_start, contraction_mrr_usd, expansion_mrr_usd, net_new_mrr_usd,
+       closing_mrr_usd - opening_mrr_usd AS actual_change
+FROM vw_exec_monthly_kpis
+WHERE month_start = '2026-10-01';
+
+
+SELECT month_start,
+       opening_mrr_usd + net_new_mrr_usd - closing_mrr_usd AS bridge_gap
+FROM vw_exec_monthly_kpis
+WHERE ABS(opening_mrr_usd + net_new_mrr_usd - closing_mrr_usd) > 0.01
+ORDER BY month_start;
+
+
+SELECT month_start, customer_id, contraction_mrr
+FROM vw_account_month_revenue
+WHERE contraction_mrr > 0
+ORDER BY month_start;
+
+SELECT month_start, closing_mrr_usd, mom_mrr_growth_pct
+FROM vw_exec_monthly_kpis
+ORDER BY month_start
+LIMIT 8;
+
+
+
+
+
+
+
+
+
