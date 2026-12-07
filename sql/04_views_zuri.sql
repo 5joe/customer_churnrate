@@ -84,22 +84,32 @@ WHERE price_change_mrr < 0;
 -- =============================================================================
 DROP VIEW IF EXISTS vw_exec_monthly_kpis CASCADE;
 
+
 CREATE VIEW vw_exec_monthly_kpis AS
 WITH monthly_base AS (
     SELECT
         month_start,
-        SUM(opening_mrr) AS opening_mrr_usd,
-        SUM(closing_mrr) AS closing_mrr_usd,
-        SUM(new_mrr) AS new_mrr_usd,
-        SUM(reactivation_mrr) AS reactivation_mrr_usd,
-        SUM(expansion_mrr) AS expansion_mrr_usd,
-        SUM(price_change_mrr) AS price_change_mrr_usd,
-        SUM(contraction_mrr) AS contraction_mrr_usd,
-        SUM(churned_mrr) AS churned_mrr_usd,
-        SUM(new_mrr + reactivation_mrr + expansion_mrr + GREATEST(price_change_mrr, 0)) AS gross_added_mrr_usd,
-        SUM(ABS(COALESCE(contraction_mrr, 0)) + churned_mrr + ABS(LEAST(price_change_mrr, 0))) AS gross_lost_mrr_usd,
-        SUM(new_mrr + reactivation_mrr + expansion_mrr + price_change_mrr + contraction_mrr - churned_mrr) AS net_new_mrr_usd
-    FROM vw_account_month_revenue 
+        SUM(opening_mrr)                          AS opening_mrr_usd,
+        SUM(closing_mrr)                          AS closing_mrr_usd,
+        SUM(COALESCE(new_mrr, 0))                 AS new_mrr_usd,
+        SUM(COALESCE(reactivation_mrr, 0))        AS reactivation_mrr_usd,
+        SUM(COALESCE(expansion_mrr, 0)
+          + GREATEST(COALESCE(contraction_mrr, 0), 0)) AS expansion_mrr_usd,  -- positive "contraction" = real increase
+        SUM(COALESCE(price_change_mrr, 0))        AS price_change_mrr_usd,
+        SUM(ABS(LEAST(COALESCE(contraction_mrr, 0), 0))) AS contraction_mrr_usd,  -- true losses only, positive
+        SUM(COALESCE(churned_mrr, 0))             AS churned_mrr_usd,
+
+        SUM(COALESCE(new_mrr, 0) + COALESCE(reactivation_mrr, 0) + COALESCE(expansion_mrr, 0)
+          + GREATEST(COALESCE(contraction_mrr, 0), 0)
+          + GREATEST(COALESCE(price_change_mrr, 0), 0))      AS gross_added_mrr_usd,
+
+        SUM(ABS(LEAST(COALESCE(contraction_mrr, 0), 0)) + COALESCE(churned_mrr, 0)
+          + ABS(LEAST(COALESCE(price_change_mrr, 0), 0)))    AS gross_lost_mrr_usd,
+
+        SUM(COALESCE(new_mrr, 0) + COALESCE(reactivation_mrr, 0) + COALESCE(expansion_mrr, 0)
+          + COALESCE(price_change_mrr, 0) + COALESCE(contraction_mrr, 0)
+          - COALESCE(churned_mrr, 0))                        AS net_new_mrr_usd
+    FROM vw_account_month_revenue
     GROUP BY month_start
 ),
 monthly_lags AS (
@@ -136,9 +146,6 @@ SELECT
     ROUND(gross_added_mrr_usd / NULLIF(gross_lost_mrr_usd, 0), 2) AS saas_quick_ratio
 FROM monthly_lags
 ORDER BY month_start;
-
-
-
 
 -- =============================================================================
 -- View:        vw_churn_cancellations
