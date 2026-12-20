@@ -213,7 +213,7 @@ LEFT JOIN dim_customers dc
 
 DROP VIEW IF EXISTS vw_retention_pricing_monthly CASCADE;
 
-CREATE  VIEW vw_retention_pricing_monthly AS
+CREATE VIEW vw_retention_pricing_monthly AS
 SELECT
     month_start,
     plan,
@@ -224,15 +224,15 @@ SELECT
     COUNT(DISTINCT CASE WHEN opening_mrr > 0 THEN customer_id END) AS opening_accounts,
     COUNT(DISTINCT CASE WHEN closing_mrr > 0 THEN customer_id END) AS closing_accounts,
     COUNT(DISTINCT CASE WHEN churned_mrr > 0 THEN customer_id END) AS churned_accounts,
-    -- Additive dollar totals
-    SUM(opening_mrr) AS opening_mrr_usd,
-    SUM(new_mrr) AS new_mrr_usd,
-    SUM(reactivation_mrr) AS reactivation_mrr_usd,
-    SUM(expansion_mrr) AS expansion_mrr_usd,
-    SUM(price_change_mrr) AS price_change_mrr_usd,
-    SUM(contraction_mrr) AS contraction_mrr_usd,
-    SUM(churned_mrr) AS churned_mrr_usd,
-    SUM(closing_mrr) AS closing_mrr_usd,
+    -- Additive dollar totals (sign-normalized to match vw_exec_monthly_kpis)
+    SUM(COALESCE(opening_mrr, 0))                                              AS opening_mrr_usd,
+    SUM(COALESCE(new_mrr, 0))                                                  AS new_mrr_usd,
+    SUM(COALESCE(reactivation_mrr, 0))                                         AS reactivation_mrr_usd,
+    SUM(COALESCE(expansion_mrr, 0) + GREATEST(COALESCE(contraction_mrr, 0), 0)) AS expansion_mrr_usd,
+    SUM(COALESCE(price_change_mrr, 0))                                         AS price_change_mrr_usd,
+    SUM(ABS(LEAST(COALESCE(contraction_mrr, 0), 0)))                           AS contraction_mrr_usd,
+    SUM(COALESCE(churned_mrr, 0))                                              AS churned_mrr_usd,
+    SUM(COALESCE(closing_mrr, 0))                                              AS closing_mrr_usd,
     -- Additive seat & list-pricing totals
     SUM(CASE WHEN closing_mrr > 0 THEN seats ELSE 0 END) AS total_active_seats,
     SUM(
